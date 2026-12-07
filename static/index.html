@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StreamClipper — YouTube Livestream Shorts Maker</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">SC</div>
+      <div>
+        <h1>StreamClipper</h1>
+        <p class="subtitle">YouTube Livestream → 9:16 Shorts</p>
+      </div>
+    </div>
+    <div id="healthBadge" class="health-badge checking">Checking FFmpeg...</div>
+  </header>
+
+  <main class="container">
+    <!-- URL Analyzer Bar -->
+    <section class="card analyzer-card">
+      <form id="analyzeForm" class="analyze-form">
+        <div class="url-group">
+          <input
+            id="urlInput"
+            type="url"
+            placeholder="Paste a YouTube livestream VOD URL (e.g. https://www.youtube.com/watch?v=...)"
+            required
+          />
+          <button id="analyzeBtn" type="submit" class="btn btn-primary">
+            Analyze Stream
+          </button>
+        </div>
+        <div class="analyze-options">
+          <label class="checkbox-label">
+            <input id="includeChatInput" type="checkbox" checked />
+            Scan Live Chat Replay spikes
+          </label>
+          <label class="inline-select">
+            Default Clip Length:
+            <select id="clipDurationSelect">
+              <option value="30">30s</option>
+              <option value="45" selected>45s</option>
+              <option value="58">58s</option>
+            </select>
+          </label>
+        </div>
+      </form>
+      <div id="analyzeStatus" class="status-banner hidden"></div>
+    </section>
+
+    <!-- Stream Overview & Timeline -->
+    <section id="streamSection" class="card stream-card hidden">
+      <div class="stream-header">
+        <img id="streamThumb" class="stream-thumb" alt="Stream thumbnail" />
+        <div class="stream-meta">
+          <h2 id="streamTitle"></h2>
+          <div class="meta-row">
+            <span id="streamChannel"></span>
+            <span>•</span>
+            <span id="streamDuration"></span>
+            <span id="heatmapBadge" class="pill hidden">Most Replayed Heatmap</span>
+            <span id="chatBadge" class="pill hidden">Live Chat Replay</span>
+          </div>
+          <div id="streamNotes" class="notes-list"></div>
+        </div>
+      </div>
+
+      <div class="timeline-wrap">
+        <div class="timeline-legend">
+          <span><strong>Activity Timeline</strong> (click anywhere on graph to jump/create clip)</span>
+          <div class="legend-items">
+            <span class="legend-dot heat"></span> Heatmap
+            <span class="legend-dot chat"></span> Live Chat
+          </div>
+        </div>
+        <canvas id="timelineCanvas" width="1100" height="150"></canvas>
+      </div>
+    </section>
+
+    <!-- Main Workspace -->
+    <section id="workspaceSection" class="workspace-grid hidden">
+      <!-- Left: Highlights & Clip Timing -->
+      <div class="card">
+        <div class="card-head">
+          <h3>Detected Highlights</h3>
+          <button id="addCustomClipBtn" type="button" class="btn btn-secondary btn-sm">
+            + Custom Clip
+          </button>
+        </div>
+        <div id="highlightsList" class="highlights-list"></div>
+      </div>
+
+      <!-- Right: Layout Studio & Export -->
+      <div class="card">
+        <div class="card-head">
+          <h3>Short Editor &amp; Export</h3>
+          <span id="activeClipBadge" class="pill">No clip selected</span>
+        </div>
+
+        <!-- Timing Controls -->
+        <div class="timing-box">
+          <div class="field-row">
+            <label>
+              Start (HH:MM:SS)
+              <div class="nudge-row">
+                <button type="button" class="btn-nudge" data-target="start" data-delta="-5">-5s</button>
+                <input id="startInput" type="text" value="00:00:00" />
+                <button type="button" class="btn-nudge" data-target="start" data-delta="5">+5s</button>
+              </div>
+            </label>
+            <label>
+              End (HH:MM:SS)
+              <div class="nudge-row">
+                <button type="button" class="btn-nudge" data-target="end" data-delta="-5">-5s</button>
+                <input id="endInput" type="text" value="00:00:45" />
+                <button type="button" class="btn-nudge" data-target="end" data-delta="5">+5s</button>
+              </div>
+            </label>
+          </div>
+          <div class="duration-readout">
+            Clip Duration: <strong id="clipLenText">45.0s</strong>
+          </div>
+        </div>
+
+        <!-- Layout Presets -->
+        <div class="preset-tabs" role="tablist">
+          <button type="button" class="preset-tab active" data-preset="blur">Blur Background</button>
+          <button type="button" class="preset-tab" data-preset="center">Center Crop</button>
+          <button type="button" class="preset-tab" data-preset="split">Facecam + Gameplay</button>
+        </div>
+
+        <!-- Frame Grabber & Visual Preview -->
+        <div class="preview-toolbar">
+          <button id="grabFrameBtn" type="button" class="btn btn-secondary btn-sm">
+            Grab Real Frame Preview
+          </button>
+          <span id="frameStatus" class="muted">Optional: grab a frame to align crop/facecam</span>
+        </div>
+
+        <div class="preview-stage">
+          <div class="source-preview-wrap">
+            <div class="preview-label">Source Frame (16:9)</div>
+            <div id="sourceBox" class="source-box">
+              <img id="sourceFrameImg" class="hidden" alt="Source frame" />
+              <div id="sourcePlaceholder" class="placeholder-txt">
+                Click "Grab Real Frame Preview" to load a screenshot from this timestamp
+              </div>
+              <div id="facecamOverlay" class="facecam-overlay hidden">
+                <span>Facecam</span>
+              </div>
+            </div>
+          </div>
+          <div class="short-preview-wrap">
+            <div class="preview-label">9:16 Output Preview</div>
+            <canvas id="shortPreviewCanvas" width="180" height="320"></canvas>
+          </div>
+        </div>
+
+        <!-- Preset-specific Controls -->
+        <div id="centerControls" class="sub-controls hidden">
+          <label>
+            Horizontal Pan (<span id="panVal">0.0</span>)
+            <input id="panSlider" type="range" min="-1" max="1" step="0.05" value="0" />
+          </label>
+        </div>
+
+        <div id="splitControls" class="sub-controls hidden">
+          <div class="corner-buttons">
+            <span>Facecam Corner:</span>
+            <button type="button" class="btn btn-secondary btn-xs corner-btn" data-x="0.02" data-y="0.02" data-w="0.26" data-h="0.28">Top-Left</button>
+            <button type="button" class="btn btn-secondary btn-xs corner-btn" data-x="0.72" data-y="0.02" data-w="0.26" data-h="0.28">Top-Right</button>
+            <button type="button" class="btn btn-secondary btn-xs corner-btn" data-x="0.02" data-y="0.68" data-w="0.26" data-h="0.28">Bottom-Left</button>
+            <button type="button" class="btn btn-secondary btn-xs corner-btn" data-x="0.72" data-y="0.68" data-w="0.26" data-h="0.28">Bottom-Right</button>
+          </div>
+          <div class="field-row compact">
+            <label>Cam X <input id="camX" type="number" step="0.01" min="0" max="0.9" value="0.02" /></label>
+            <label>Cam Y <input id="camY" type="number" step="0.01" min="0" max="0.9" value="0.02" /></label>
+            <label>Cam W <input id="camW" type="number" step="0.01" min="0.1" max="0.8" value="0.26" /></label>
+            <label>Cam H <input id="camH" type="number" step="0.01" min="0.1" max="0.8" value="0.28" /></label>
+          </div>
+          <label>
+            Facecam Top Height (<span id="splitRatioVal">38%</span>)
+            <input id="splitRatioSlider" type="range" min="0.25" max="0.52" step="0.01" value="0.38" />
+          </label>
+        </div>
+
+        <!-- Hook & Captions -->
+        <div class="sub-controls">
+          <label>
+            Top Hook Banner (optional)
+            <input id="hookTextInput" type="text" maxlength="90" placeholder="e.g. Wait for his reaction..." />
+          </label>
+        </div>
+
+        <div class="sub-controls">
+          <div class="caption-header">
+            <label class="checkbox-label">
+              <input id="captionsEnabled" type="checkbox" checked />
+              Burn-in Whisper Auto-Captions (offline)
+            </label>
+          </div>
+          <div id="captionOptions" class="field-row compact">
+            <label>
+              Whisper Model
+              <select id="whisperModel">
+                <option value="tiny">tiny (fastest)</option>
+                <option value="base" selected>base (balanced)</option>
+                <option value="small">small (most accurate)</option>
+              </select>
+            </label>
+            <label>
+              Highlight Color
+              <input id="captionColor" type="color" value="#FFD400" />
+            </label>
+            <label>
+              Font Size
+              <input id="captionSize" type="number" min="36" max="88" value="58" />
+            </label>
+          </div>
+        </div>
+
+        <button id="exportBtn" type="button" class="btn btn-primary btn-full">
+          Export 9:16 Short
+        </button>
+      </div>
+    </section>
+
+    <!-- Render Jobs & Exported Library -->
+    <section class="card">
+      <div class="card-head">
+        <h3>Render Queue &amp; Exported Shorts</h3>
+        <button id="refreshExportsBtn" type="button" class="btn btn-secondary btn-sm">Refresh</button>
+      </div>
+      <div id="jobsList" class="jobs-list"></div>
+      <div id="exportsGrid" class="exports-grid"></div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
